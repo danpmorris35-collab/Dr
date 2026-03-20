@@ -2054,10 +2054,6 @@ body{
   }
   setTickerTop();
   window.addEventListener('resize', setTickerTop);
-  // Also nudge hero padding so content isn't hidden under nav+ticker
-  document.addEventListener('DOMContentLoaded', function(){
-    setTickerTop();
-  });
 })();
 </script>
 
@@ -3139,11 +3135,9 @@ const spore = document.getElementById('cur-spore');
 
 let mx=0, my=0, sx=0, sy=0;
 let breathPhase = 0;
-let mouseX = -9999, mouseY = -9999;
 
 document.addEventListener('mousemove', e => {
   mx = e.clientX; my = e.clientY;
-  mouseX = mx; mouseY = my;
   cur.style.left = mx + 'px'; cur.style.top = my + 'px';
 
   const dx = mx - sx, dy = my - sy;
@@ -3154,6 +3148,12 @@ document.addEventListener('mousemove', e => {
   trail.style.width = dist + 'px';
   trail.style.transform = `translate(0,-50%) rotate(${angle}deg)`;
   trail.style.opacity = Math.min(dist / 120, 0.55);
+
+  mouseVX = e.clientX - lastMX;
+  mouseVY = e.clientY - lastMY;
+  mousePressure = Math.min(Math.sqrt(mouseVX**2+mouseVY**2) * .04, 1);
+  lastMX = e.clientX;
+  lastMY = e.clientY;
 });
 
 function animateSpore() {
@@ -3189,21 +3189,17 @@ let mouseVX = 0, mouseVY = 0, lastMX = -9999, lastMY = -9999;
 let mousePressure = 0;
 
 function resize(){W=canvas.width=window.innerWidth;H=canvas.height=window.innerHeight;}
-resize();window.addEventListener('resize',()=>{resize();initNodes();});
-
-document.addEventListener('mousemove', e=>{
-  mouseVX = e.clientX - lastMX;
-  mouseVY = e.clientY - lastMY;
-  mousePressure = Math.min(Math.sqrt(mouseVX**2+mouseVY**2) * .04, 1);
-  lastMX = e.clientX;
-  lastMY = e.clientY;
-});
+resize();
+let _resizeTimer;
+window.addEventListener('resize',()=>{clearTimeout(_resizeTimer);_resizeTimer=setTimeout(()=>{resize();initNodes();},150);});
 
 // Nodes: the mycelial junctions
 const NODES = [];
 const NODE_COUNT = 65;
 const CONNECTION_DIST = 175;
+const CONNECTION_DIST_SQ = CONNECTION_DIST * CONNECTION_DIST;
 const MOUSE_INFLUENCE = 160;
+const MOUSE_INFLUENCE_SQ = MOUSE_INFLUENCE * MOUSE_INFLUENCE;
 
 class MycelialNode {
   constructor(init=false){
@@ -3226,9 +3222,10 @@ class MycelialNode {
   }
   update(t){
     // Drift toward/away from mouse with organic wavering
-    const dx = mouseX - this.x, dy = mouseY - this.y;
-    const dist = Math.sqrt(dx*dx+dy*dy);
-    if(dist < MOUSE_INFLUENCE && dist > 0){
+    const dx = mx - this.x, dy = my - this.y;
+    const distSq = dx*dx+dy*dy;
+    if(distSq < MOUSE_INFLUENCE_SQ && distSq > 0){
+      const dist = Math.sqrt(distSq);
       const pull = (1 - dist/MOUSE_INFLUENCE) * (.0008 + mousePressure*.001);
       this.vx += dx * pull; this.vy += dy * pull;
       // Near mouse: brighten
@@ -3268,13 +3265,14 @@ function initNodes(){
 }
 initNodes();
 
+const _elForestSite = document.getElementById('forestSite');
+const _elWholesaleSite = document.getElementById('wholesaleSite');
+let _canvasPaused = false;
 let lastSpawn = 0;
 let lastMouseBurst = 0;
 function loop(t){
   // Pause canvas when forest or wholesale overlay is active — saves battery/CPU
-  const fsActive = document.getElementById('forestSite') && document.getElementById('forestSite').classList.contains('show');
-  const wsActive = document.getElementById('wholesaleSite') && document.getElementById('wholesaleSite').classList.contains('show');
-  if(fsActive || wsActive){
+  if(_canvasPaused){
     requestAnimationFrame(loop);
     return;
   }
@@ -3288,10 +3286,10 @@ function loop(t){
   }
 
   // Mouse-presence burst: fast movement grows new hyphae from cursor position
-  if(mousePressure > 0.3 && t - lastMouseBurst > 600 && mouseX > 0){
+  if(mousePressure > 0.3 && t - lastMouseBurst > 600 && mx > 0){
     const burst = new MycelialNode(false);
-    burst.x = mouseX + (Math.random()-.5)*30;
-    burst.y = mouseY + (Math.random()-.5)*30;
+    burst.x = mx + (Math.random()-.5)*30;
+    burst.y = my + (Math.random()-.5)*30;
     burst.vy = -(Math.random()*.12 + .02);
     burst.maxAlpha = Math.random()*.4 + .15;
     burst.fromMouse = true;
@@ -3305,8 +3303,9 @@ function loop(t){
     for(let j=i+1;j<NODES.length;j++){
       const a=NODES[i], b=NODES[j];
       const dx=a.x-b.x, dy=a.y-b.y;
-      const dist=Math.sqrt(dx*dx+dy*dy);
-      if(dist < CONNECTION_DIST){
+      const distSq=dx*dx+dy*dy;
+      if(distSq < CONNECTION_DIST_SQ){
+        const dist=Math.sqrt(distSq);
         const strength=(1-dist/CONNECTION_DIST);
         const opacity=strength*Math.min(a.alpha,b.alpha)*.7;
         if(opacity < .004) continue;
@@ -3343,17 +3342,19 @@ function openWholesale(){
   ws.classList.add('show');
   ws.scrollTop = 0;
   document.body.style.overflow = 'hidden';
+  _canvasPaused = true;
 }
 function closeWholesale(){
   const ws = document.getElementById('wholesaleSite');
   ws.classList.remove('show');
   document.body.style.overflow = '';
+  _canvasPaused = false;
 }
 
 /* ── LANDING NAV SCROLL ── */
+const _landNav = document.getElementById('landNav');
 window.addEventListener('scroll', () => {
-  const nav = document.getElementById('landNav');
-  if(nav) nav.classList.toggle('scrolled', window.scrollY > 60);
+  if(_landNav) _landNav.classList.toggle('scrolled', window.scrollY > 60);
 });
 
 /* ── LANDING HAMBURGER ── */
@@ -3388,13 +3389,13 @@ const PANEL_NAV_MAP = {
   forestReviews:   'navReviews'
 };
 
-function showPanel(id) {
-  // Hide all panels
-  document.querySelectorAll('.forest-panel').forEach(p => {
-    p.classList.remove('panel-active');
-  });
-  // Deactivate all nav links
+function clearForestPanels(){
+  document.querySelectorAll('.forest-panel').forEach(p => p.classList.remove('panel-active'));
   document.querySelectorAll('.forest-nav-links a').forEach(a => a.classList.remove('nav-active'));
+}
+
+function showPanel(id) {
+  clearForestPanels();
 
   // Show the target panel
   const panel = document.getElementById('panel-' + id);
@@ -3417,9 +3418,7 @@ function showPanel(id) {
 }
 
 function showForestHome() {
-  // Hide all panels
-  document.querySelectorAll('.forest-panel').forEach(p => p.classList.remove('panel-active'));
-  document.querySelectorAll('.forest-nav-links a').forEach(a => a.classList.remove('nav-active'));
+  clearForestPanels();
 
   // Disable pointer events on panel container
   const panels = document.getElementById('forestPanels');
@@ -3490,6 +3489,7 @@ function bloomClose(onReset){
 }
 
 function openForest(){
+  _canvasPaused = true;
   bloomOpen(
     () => {
       // Forest is behind the bloom — reveal it
@@ -3512,14 +3512,14 @@ function closeForest(){
     () => {
       document.getElementById('forestSite').classList.remove('show');
       // Reset all panels and show home
-      document.querySelectorAll('.forest-panel').forEach(p => p.classList.remove('panel-active'));
-      document.querySelectorAll('.forest-nav-links a').forEach(a => a.classList.remove('nav-active'));
+      clearForestPanels();
       const home = document.getElementById('forestHero');
       if(home) home.style.visibility = 'visible';
       const grid = document.querySelector('.forest-clearings');
       if(grid) grid.classList.remove('revealed');
     },
     () => {
+      _canvasPaused = false;
       bloomClose();
     }
   );
@@ -3733,6 +3733,7 @@ function animateForestHero(){
 
   const nodes = [];
   const NODE_COUNT = 80;
+  const HERO_DIST_SQ = 150*150;
 
   class Node {
     constructor(){
@@ -3792,8 +3793,9 @@ function animateForestHero(){
       for(let j=i+1;j<nodes.length;j++){
         const a=nodes[i], b=nodes[j];
         const dx=a.x-b.x, dy=a.y-b.y;
-        const dist=Math.sqrt(dx*dx+dy*dy);
-        if(dist < 150){
+        const distSq=dx*dx+dy*dy;
+        if(distSq < HERO_DIST_SQ){
+          const dist=Math.sqrt(distSq);
           const op=(1-dist/150)*Math.min(a.alpha,b.alpha)*.6;
           if(op < .003) continue;
           ctx.beginPath();
